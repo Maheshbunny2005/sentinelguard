@@ -1,0 +1,1257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SentinelGuard IDS</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap');
+
+  :root {
+    --bg0: #050b12;
+    --bg1: #080f1a;
+    --bg2: #0c1520;
+    --bg3: #101d2a;
+    --bg4: #152233;
+    --border: rgba(0,200,255,0.12);
+    --border2: rgba(0,200,255,0.25);
+    --cyan: #00c8ff;
+    --cyan2: #00e5ff;
+    --green: #00ff88;
+    --amber: #ffb700;
+    --orange: #ff6b35;
+    --red: #ff2d55;
+    --purple: #a855f7;
+    --text: #c8dde8;
+    --text2: #6b8fa8;
+    --mono: 'Share Tech Mono', monospace;
+    --head: 'Rajdhani', sans-serif;
+    --body: 'Inter', sans-serif;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    background: var(--bg0);
+    color: var(--text);
+    font-family: var(--body);
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-x: hidden;
+    min-height: 100vh;
+  }
+
+  /* Scanline overlay */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px);
+    pointer-events: none;
+    z-index: 9999;
+  }
+
+  /* ── HEADER ── */
+  .header {
+    background: var(--bg1);
+    border-bottom: 1px solid var(--border2);
+    padding: 0 24px;
+    height: 56px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky; top: 0; z-index: 100;
+  }
+
+  .logo {
+    display: flex; align-items: center; gap: 12px;
+    font-family: var(--head);
+    font-weight: 700;
+    font-size: 22px;
+    letter-spacing: 2px;
+    color: #fff;
+    text-transform: uppercase;
+  }
+
+  .logo-icon {
+    width: 32px; height: 32px;
+    background: linear-gradient(135deg, var(--cyan), var(--purple));
+    border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 16px;
+  }
+
+  .logo span { color: var(--cyan); }
+
+  .header-right {
+    display: flex; align-items: center; gap: 20px;
+  }
+
+  .threat-badge {
+    display: flex; align-items: center; gap: 8px;
+    font-family: var(--head);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+  }
+
+  .threat-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    animation: pulse 1.5s infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.6; transform: scale(0.85); }
+  }
+
+  .level-safe { color: var(--green); }
+  .level-safe .threat-dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .level-low { color: #4fc3f7; }
+  .level-low .threat-dot { background: #4fc3f7; box-shadow: 0 0 8px #4fc3f7; }
+  .level-medium { color: var(--amber); }
+  .level-medium .threat-dot { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+  .level-high { color: var(--orange); }
+  .level-high .threat-dot { background: var(--orange); box-shadow: 0 0 8px var(--orange); }
+  .level-critical { color: var(--red); }
+  .level-critical .threat-dot { background: var(--red); box-shadow: 0 0 8px var(--red); animation: pulse 0.6s infinite; }
+
+  .uptime {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text2);
+  }
+
+  /* ── ALERT BANNER ── */
+  #alert-container {
+    position: fixed; top: 56px; right: 16px;
+    z-index: 200; display: flex; flex-direction: column; gap: 8px;
+    width: 360px;
+  }
+
+  .alert-item {
+    background: var(--bg2);
+    border-left: 3px solid var(--red);
+    border: 1px solid rgba(255,45,85,0.3);
+    border-left: 3px solid var(--red);
+    border-radius: 6px;
+    padding: 10px 14px;
+    font-size: 12px;
+    color: var(--text);
+    animation: slideIn 0.3s ease;
+    cursor: pointer;
+    transition: opacity 0.5s;
+  }
+
+  .alert-item.warning { border-left-color: var(--amber); border-color: rgba(255,183,0,0.3); border-left-color: var(--amber); }
+  .alert-item.info { border-left-color: var(--cyan); border-color: rgba(0,200,255,0.3); border-left-color: var(--cyan); }
+
+  .alert-time { color: var(--text2); font-family: var(--mono); font-size: 11px; margin-top: 2px; }
+
+  @keyframes slideIn {
+    from { transform: translateX(100%); opacity: 0; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+
+  /* ── LAYOUT ── */
+  .layout {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-rows: auto auto 1fr;
+    gap: 12px;
+    padding: 16px;
+    max-width: 1600px;
+    margin: 0 auto;
+  }
+
+  /* ── STAT CARDS ── */
+  .stats-row {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 10px;
+  }
+
+  .stat-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    position: relative;
+    overflow: hidden;
+    transition: border-color 0.3s;
+  }
+
+  .stat-card:hover { border-color: var(--border2); }
+
+  .stat-card::after {
+    content: '';
+    position: absolute; top: 0; left: 0;
+    width: 100%; height: 2px;
+  }
+
+  .stat-card.cyan::after { background: var(--cyan); }
+  .stat-card.green::after { background: var(--green); }
+  .stat-card.red::after { background: var(--red); }
+  .stat-card.amber::after { background: var(--amber); }
+  .stat-card.purple::after { background: var(--purple); }
+  .stat-card.orange::after { background: var(--orange); }
+
+  .stat-label {
+    font-size: 10px;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--text2);
+    font-family: var(--head);
+    margin-bottom: 6px;
+  }
+
+  .stat-value {
+    font-family: var(--mono);
+    font-size: 26px;
+    color: #fff;
+    line-height: 1;
+    margin-bottom: 4px;
+  }
+
+  .stat-sub {
+    font-size: 11px;
+    color: var(--text2);
+  }
+
+  /* ── PANELS ── */
+  .panel {
+    background: var(--bg1);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .panel-header {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--bg2);
+    flex-shrink: 0;
+  }
+
+  .panel-title {
+    font-family: var(--head);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--cyan);
+  }
+
+  .panel-badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    background: rgba(0,200,255,0.1);
+    border: 1px solid rgba(0,200,255,0.25);
+    color: var(--cyan);
+    padding: 2px 8px;
+    border-radius: 3px;
+  }
+
+  .panel-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0;
+  }
+
+  .panel-body::-webkit-scrollbar { width: 4px; }
+  .panel-body::-webkit-scrollbar-track { background: var(--bg1); }
+  .panel-body::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+  /* ── LOG FEED ── */
+  .log-panel {
+    grid-column: 1 / 3;
+    grid-row: 2 / 4;
+    max-height: 520px;
+  }
+
+  .log-filters {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    background: var(--bg2);
+    flex-shrink: 0;
+  }
+
+  .filter-btn {
+    font-family: var(--head);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text2);
+    padding: 3px 10px;
+    border-radius: 3px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .filter-btn:hover { border-color: var(--cyan); color: var(--cyan); }
+  .filter-btn.active { background: rgba(0,200,255,0.1); border-color: var(--cyan); color: var(--cyan); }
+
+  .log-entry {
+    display: grid;
+    grid-template-columns: 130px 115px 60px 70px 1fr auto;
+    gap: 8px;
+    padding: 6px 14px;
+    border-bottom: 1px solid rgba(255,255,255,0.03);
+    font-family: var(--mono);
+    font-size: 11px;
+    align-items: center;
+    transition: background 0.15s;
+    animation: fadeLog 0.4s ease;
+  }
+
+  @keyframes fadeLog {
+    from { opacity: 0; background: rgba(0,200,255,0.06); }
+    to { opacity: 1; background: transparent; }
+  }
+
+  .log-entry:hover { background: var(--bg3); }
+
+  .log-entry.blocked { background: rgba(255,45,85,0.05); }
+  .log-entry.blocked:hover { background: rgba(255,45,85,0.1); }
+
+  .log-ts { color: var(--text2); font-size: 10px; }
+  .log-ip { color: var(--cyan2); }
+  .log-ip.blocked-ip { color: var(--red); text-decoration: line-through; }
+
+  .log-method { font-weight: 600; }
+  .log-method.GET { color: var(--green); }
+  .log-method.POST { color: var(--amber); }
+  .log-method.DELETE { color: var(--red); }
+  .log-method.PUT { color: var(--purple); }
+  .log-method.OPTIONS { color: var(--text2); }
+
+  .log-status { text-align: center; border-radius: 2px; padding: 1px 4px; font-size: 10px; }
+  .status-2xx { color: var(--green); background: rgba(0,255,136,0.08); }
+  .status-3xx { color: #4fc3f7; background: rgba(79,195,247,0.08); }
+  .status-4xx { color: var(--amber); background: rgba(255,183,0,0.08); }
+  .status-5xx { color: var(--red); background: rgba(255,45,85,0.08); }
+
+  .log-endpoint { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .risk-badge {
+    font-size: 9px;
+    padding: 1px 6px;
+    border-radius: 2px;
+    font-family: var(--head);
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .risk-safe { background: rgba(0,255,136,0.1); color: var(--green); }
+  .risk-low { background: rgba(79,195,247,0.1); color: #4fc3f7; }
+  .risk-medium { background: rgba(255,183,0,0.1); color: var(--amber); }
+  .risk-high { background: rgba(255,107,53,0.15); color: var(--orange); }
+  .risk-critical { background: rgba(255,45,85,0.15); color: var(--red); animation: blinkBadge 1s infinite; }
+
+  @keyframes blinkBadge {
+    0%, 100% { opacity: 1; } 50% { opacity: 0.6; }
+  }
+
+  /* ── BLOCKED IPS ── */
+  .blocked-panel {
+    grid-column: 3;
+    grid-row: 2;
+    max-height: 260px;
+  }
+
+  .blocked-entry {
+    display: flex;
+    align-items: center;
+    padding: 8px 14px;
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+    gap: 10px;
+    animation: fadeLog 0.4s ease;
+  }
+
+  .blocked-entry:hover { background: var(--bg3); }
+
+  .blocked-ip-addr {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--red);
+    flex: 1;
+  }
+
+  .blocked-reason {
+    font-size: 10px;
+    color: var(--text2);
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .unblock-btn {
+    background: transparent;
+    border: 1px solid rgba(255,45,85,0.3);
+    color: var(--red);
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 3px;
+    cursor: pointer;
+    font-family: var(--mono);
+    transition: all 0.2s;
+  }
+
+  .unblock-btn:hover { background: rgba(255,45,85,0.15); border-color: var(--red); }
+
+  /* ── CHARTS ── */
+  .chart-panel {
+    grid-column: 3;
+    grid-row: 3;
+    max-height: 260px;
+    padding: 14px;
+  }
+
+  /* ── THREAT GAUGE ── */
+  .gauge-row {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 280px 1fr 1fr;
+    gap: 12px;
+    align-items: stretch;
+  }
+
+  .gauge-panel {
+    background: var(--bg1);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .gauge-title {
+    font-family: var(--head);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--text2);
+    margin-bottom: 12px;
+  }
+
+  .gauge-arc {
+    position: relative;
+    width: 160px;
+    height: 90px;
+    overflow: visible;
+  }
+
+  .gauge-value {
+    position: absolute;
+    bottom: -5px;
+    left: 50%; transform: translateX(-50%);
+    font-family: var(--mono);
+    font-size: 28px;
+    font-weight: 700;
+    color: #fff;
+    text-align: center;
+    line-height: 1;
+  }
+
+  .gauge-label {
+    font-family: var(--head);
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    margin-top: 14px;
+    text-align: center;
+  }
+
+  /* Threat map */
+  .threat-map {
+    background: var(--bg1);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+    overflow: hidden;
+  }
+
+  .country-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+  }
+
+  .country-flag { font-size: 14px; width: 22px; text-align: center; }
+  .country-code { font-family: var(--mono); font-size: 11px; color: var(--cyan); width: 26px; }
+  .country-bar-wrap { flex: 1; background: rgba(255,255,255,0.05); border-radius: 2px; height: 4px; }
+  .country-bar { height: 4px; border-radius: 2px; background: var(--cyan); transition: width 0.6s ease; }
+  .country-count { font-family: var(--mono); font-size: 11px; color: var(--text2); width: 30px; text-align: right; }
+
+  /* Attack type breakdown */
+  .attack-breakdown {
+    background: var(--bg1);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+  }
+
+  .attack-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+  }
+
+  .attack-dot {
+    width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+  }
+
+  .attack-name { flex: 1; font-size: 12px; color: var(--text); }
+  .attack-count { font-family: var(--mono); font-size: 12px; color: #fff; }
+  .attack-pct { font-family: var(--mono); font-size: 10px; color: var(--text2); width: 36px; text-align: right; }
+
+  /* ── CONTROLS ── */
+  .controls-bar {
+    grid-column: 1 / -1;
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .ctrl-label {
+    font-family: var(--head);
+    font-size: 11px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--text2);
+  }
+
+  .ctrl-btn {
+    font-family: var(--head);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    background: transparent;
+    border: 1px solid var(--border2);
+    color: var(--cyan);
+    padding: 5px 14px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .ctrl-btn:hover { background: rgba(0,200,255,0.1); }
+  .ctrl-btn.danger { border-color: rgba(255,45,85,0.4); color: var(--red); }
+  .ctrl-btn.danger:hover { background: rgba(255,45,85,0.1); }
+  .ctrl-btn.active { background: rgba(0,200,255,0.15); }
+
+  .speed-select {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .ip-input {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 12px;
+    width: 140px;
+  }
+
+  .ip-input::placeholder { color: var(--text2); }
+  .ip-input:focus { outline: none; border-color: var(--border2); }
+
+  /* ── CHART AREA ── */
+  .chart-container { position: relative; height: 180px; }
+
+  /* ── RESPONSIVE ── */
+  @media (max-width: 1100px) {
+    .layout { grid-template-columns: 1fr 1fr; }
+    .stats-row { grid-template-columns: repeat(3, 1fr); }
+    .log-panel { grid-column: 1 / -1; }
+    .gauge-row { grid-template-columns: 1fr 1fr; }
+    .gauge-panel { grid-column: 1 / -1; }
+  }
+
+  .empty-state {
+    padding: 24px;
+    text-align: center;
+    color: var(--text2);
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<header class="header">
+  <div class="logo">
+    <div class="logo-icon">🛡</div>
+    Sentinel<span>Guard</span>
+    <span style="font-size:11px;font-family:var(--mono);color:var(--text2);font-weight:400;letter-spacing:0">IDS v2.4</span>
+  </div>
+  <div class="header-right">
+    <div class="threat-badge level-safe" id="global-threat-level">
+      <div class="threat-dot"></div>
+      <span id="threat-level-text">THREAT LEVEL: SAFE</span>
+    </div>
+    <div class="uptime" id="uptime-display">UPTIME: 00:00:00</div>
+  </div>
+</header>
+
+<!-- ALERT CONTAINER -->
+<div id="alert-container"></div>
+
+<!-- MAIN LAYOUT -->
+<div class="layout">
+
+  <!-- CONTROLS BAR -->
+  <div class="controls-bar">
+    <span class="ctrl-label">Stream</span>
+    <button class="ctrl-btn active" id="btn-pause" onclick="toggleStream()">⏸ PAUSE</button>
+    <button class="ctrl-btn" onclick="clearLogs()">🗑 CLEAR</button>
+    <span class="ctrl-label" style="margin-left:8px">Speed</span>
+    <select class="speed-select" id="speed-select" onchange="changeSpeed(this.value)">
+      <option value="1600">0.5x</option>
+      <option value="800" selected>1x</option>
+      <option value="400">2x</option>
+      <option value="200">4x</option>
+    </select>
+    <span class="ctrl-label" style="margin-left:8px">Filter</span>
+    <button class="filter-btn active" onclick="setFilter('all', this)">ALL</button>
+    <button class="filter-btn" onclick="setFilter('critical', this)">CRITICAL</button>
+    <button class="filter-btn" onclick="setFilter('high', this)">HIGH</button>
+    <button class="filter-btn" onclick="setFilter('attack', this)">ATTACKS</button>
+    <div style="flex:1"></div>
+    <input class="ip-input" id="block-ip-input" placeholder="x.x.x.x" />
+    <button class="ctrl-btn danger" onclick="manualBlock()">🚫 BLOCK IP</button>
+  </div>
+
+  <!-- STATS ROW -->
+  <div class="stats-row">
+    <div class="stat-card cyan">
+      <div class="stat-label">Total Requests</div>
+      <div class="stat-value" id="stat-total">0</div>
+      <div class="stat-sub">all time</div>
+    </div>
+    <div class="stat-card green">
+      <div class="stat-label">Clean Traffic</div>
+      <div class="stat-value" id="stat-safe">0</div>
+      <div class="stat-sub">safe requests</div>
+    </div>
+    <div class="stat-card amber">
+      <div class="stat-label">Threats Detected</div>
+      <div class="stat-value" id="stat-threats">0</div>
+      <div class="stat-sub">flagged entries</div>
+    </div>
+    <div class="stat-card red">
+      <div class="stat-label">Blocked IPs</div>
+      <div class="stat-value" id="stat-blocked">0</div>
+      <div class="stat-sub">firewall rules</div>
+    </div>
+    <div class="stat-card purple">
+      <div class="stat-label">Req / Min</div>
+      <div class="stat-value" id="stat-rpm">0</div>
+      <div class="stat-sub">live rate</div>
+    </div>
+    <div class="stat-card orange">
+      <div class="stat-label">Avg Risk Score</div>
+      <div class="stat-value" id="stat-avgrisk">0.00</div>
+      <div class="stat-sub">weighted mean</div>
+    </div>
+  </div>
+
+  <!-- LOG FEED PANEL -->
+  <div class="panel log-panel">
+    <div class="panel-header">
+      <span class="panel-title">📡 Live Log Feed</span>
+      <span class="panel-badge" id="log-count">0 entries</span>
+    </div>
+    <div style="display:grid;grid-template-columns:130px 115px 60px 70px 1fr auto;gap:8px;padding:5px 14px;border-bottom:1px solid var(--border);background:var(--bg2);flex-shrink:0">
+      <span style="font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--text2);font-family:var(--head)">Timestamp</span>
+      <span style="font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--text2);font-family:var(--head)">IP Address</span>
+      <span style="font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--text2);font-family:var(--head)">Method</span>
+      <span style="font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--text2);font-family:var(--head)">Status</span>
+      <span style="font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--text2);font-family:var(--head)">Endpoint</span>
+      <span style="font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--text2);font-family:var(--head)">Risk</span>
+    </div>
+    <div class="panel-body" id="log-feed"></div>
+  </div>
+
+  <!-- BLOCKED IPS PANEL -->
+  <div class="panel blocked-panel">
+    <div class="panel-header">
+      <span class="panel-title">🚫 Firewall Blacklist</span>
+      <span class="panel-badge" id="blocked-count">0 blocked</span>
+    </div>
+    <div class="panel-body" id="blocked-list">
+      <div class="empty-state">No blocked IPs</div>
+    </div>
+  </div>
+
+  <!-- TRAFFIC CHART -->
+  <div class="panel chart-panel">
+    <div class="panel-header" style="margin-bottom:0">
+      <span class="panel-title">📈 Traffic Timeline</span>
+    </div>
+    <div class="chart-container" style="padding:8px">
+      <canvas id="traffic-chart"></canvas>
+    </div>
+  </div>
+
+  <!-- GAUGE + BREAKDOWN ROW -->
+  <div class="gauge-row">
+    <!-- Threat Gauge -->
+    <div class="gauge-panel">
+      <div class="gauge-title">Threat Level Indicator</div>
+      <div style="position:relative;width:180px;height:100px">
+        <svg viewBox="0 0 180 100" width="180" height="100">
+          <!-- Background arc -->
+          <path d="M 20 90 A 70 70 0 0 1 160 90" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="12" stroke-linecap="round"/>
+          <!-- Color segments -->
+          <path d="M 20 90 A 70 70 0 0 1 48 30" fill="none" stroke="#00ff88" stroke-width="12" stroke-linecap="round" opacity="0.6"/>
+          <path d="M 48 30 A 70 70 0 0 1 90 20" fill="none" stroke="#4fc3f7" stroke-width="12" stroke-linecap="round" opacity="0.6"/>
+          <path d="M 90 20 A 70 70 0 0 1 132 30" fill="none" stroke="#ffb700" stroke-width="12" stroke-linecap="round" opacity="0.6"/>
+          <path d="M 132 30 A 70 70 0 0 1 160 90" fill="none" stroke="#ff2d55" stroke-width="12" stroke-linecap="round" opacity="0.6"/>
+          <!-- Needle -->
+          <line id="gauge-needle" x1="90" y1="90" x2="90" y2="28" stroke="#fff" stroke-width="2.5" stroke-linecap="round"
+            transform="rotate(0 90 90)" style="transition: transform 0.8s ease;"/>
+          <circle cx="90" cy="90" r="5" fill="var(--bg2)" stroke="#fff" stroke-width="2"/>
+        </svg>
+        <div id="gauge-pct" style="position:absolute;bottom:2px;left:50%;transform:translateX(-50%);font-family:var(--mono);font-size:20px;color:#fff;font-weight:700">0%</div>
+      </div>
+      <div class="gauge-label level-safe" id="gauge-level-label">SAFE</div>
+      <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;justify-content:center">
+        <span style="font-size:10px;color:var(--green)">■ Safe</span>
+        <span style="font-size:10px;color:#4fc3f7">■ Low</span>
+        <span style="font-size:10px;color:var(--amber)">■ Med</span>
+        <span style="font-size:10px;color:var(--red)">■ Crit</span>
+      </div>
+    </div>
+
+    <!-- Attack Breakdown -->
+    <div class="attack-breakdown">
+      <div class="panel-header" style="margin:-14px -14px 12px;border-radius:0;padding:10px 14px">
+        <span class="panel-title">🎯 Attack Vector Breakdown</span>
+      </div>
+      <div id="attack-breakdown-list">
+        <div class="empty-state">Monitoring...</div>
+      </div>
+    </div>
+
+    <!-- Country Breakdown -->
+    <div class="threat-map">
+      <div class="panel-header" style="margin:-14px -14px 12px;border-radius:0;padding:10px 14px">
+        <span class="panel-title">🌐 Origin Heatmap</span>
+      </div>
+      <div id="country-breakdown"></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ─────────────────────────────────────────────────────────────
+// DATA ENGINE — Self-contained, no server needed
+// ─────────────────────────────────────────────────────────────
+
+const ENDPOINTS = [
+  '/api/login', '/api/auth', '/admin/login', '/wp-admin', '/.env',
+  '/api/users', '/api/data', '/dashboard', '/api/config',
+  '/etc/passwd', '/admin', '/phpmyadmin', '/api/token',
+  '/api/products', '/api/orders', '/health', '/metrics'
+];
+const METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'];
+const ATTACK_IPS = ['185.220.101.', '91.108.56.', '45.142.212.', '104.244.72.', '198.51.100.', '203.0.113.'];
+const NORMAL_IPS = ['172.16.0.', '192.168.1.', '10.10.10.', '74.125.0.', '151.101.0.', '13.226.0.'];
+const COUNTRIES = {US:127, CN:98, RU:87, BR:45, DE:34, UA:67, NG:23, IN:56, TH:18, FR:29, UK:38, JP:15};
+const COUNTRY_FLAGS = {US:'🇺🇸',CN:'🇨🇳',RU:'🇷🇺',BR:'🇧🇷',DE:'🇩🇪',UA:'🇺🇦',NG:'🇳🇬',IN:'🇮🇳',TH:'🇹🇭',FR:'🇫🇷',UK:'🇬🇧',JP:'🇯🇵'};
+
+const SCANNER_UAS = ['sqlmap/1.7','Nikto/2.1.6','masscan/1.3','nmap','dirbuster','Hydra'];
+const NORMAL_UAS = ['Mozilla/5.0 Chrome','Mozilla/5.0 Safari','Googlebot/2.1','Go-http-client'];
+
+const SQL_PATTERNS = ["' OR '1'='1", '; DROP TABLE', 'UNION SELECT', '1=1--', "'; exec xp_"];
+
+let state = {
+  logs: [],
+  blockedIPs: new Map(),
+  stats: { total: 0, safe: 0, threats: 0, blocked: 0 },
+  attackCounts: {},
+  countryCounts: { ...COUNTRIES },
+  riskScores: [],
+  trafficHistory: [],
+  threatHistory: [],
+  filter: 'all',
+  streaming: true,
+  streamInterval: null,
+  streamDelay: 800,
+  startTime: Date.now(),
+  ipRequestTracker: new Map(),
+  ipFailedLogins: new Map()
+};
+
+function rnd(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+function randIP(pool) { return pool[rnd(0, pool.length-1)] + rnd(1, 253); }
+function randFrom(arr) { return arr[rnd(0, arr.length-1)]; }
+
+function generateLog() {
+  const r = Math.random();
+  let log;
+
+  if (r < 0.68) {
+    log = {
+      ip: randIP(NORMAL_IPS),
+      method: Math.random() > 0.35 ? 'GET' : 'POST',
+      endpoint: randFrom(ENDPOINTS.slice(0,8)),
+      status: Math.random() > 0.08 ? 200 : 404,
+      ua: randFrom(NORMAL_UAS),
+      type: 'normal'
+    };
+  } else if (r < 0.78) {
+    const ip = randIP(ATTACK_IPS);
+    const fails = (state.ipFailedLogins.get(ip) || 0) + 1;
+    state.ipFailedLogins.set(ip, fails);
+    log = { ip, method: 'POST', endpoint: '/api/login', status: 401, ua: randFrom(SCANNER_UAS), type: 'brute_force' };
+  } else if (r < 0.86) {
+    log = { ip: randIP(ATTACK_IPS), method: 'GET', endpoint: randFrom(['/.env','/etc/passwd','/wp-admin','/phpmyadmin','/admin']), status: rnd(0,1) ? 403 : 404, ua: randFrom(SCANNER_UAS), type: 'scan' };
+  } else if (r < 0.92) {
+    log = { ip: randIP(ATTACK_IPS), method: 'POST', endpoint: `/api/users?id=${randFrom(SQL_PATTERNS)}`, status: 400, ua: 'sqlmap/1.7', type: 'sql_injection' };
+  } else {
+    log = { ip: `${rnd(1,254)}.${rnd(1,254)}.${rnd(1,254)}.${rnd(1,254)}`, method: randFrom(METHODS), endpoint: randFrom(ENDPOINTS), status: 429, ua: 'flood-bot/1.0', type: 'ddos' };
+  }
+
+  const ipReqs = (state.ipRequestTracker.get(log.ip) || 0) + 1;
+  state.ipRequestTracker.set(log.ip, ipReqs);
+
+  return {
+    ...log,
+    timestamp: new Date().toISOString(),
+    responseTime: rnd(5, 400),
+    bytes: rnd(100, 8000),
+    country: weightedCountry(),
+    requestCount: ipReqs,
+    id: Date.now() + '' + Math.random().toString(36).substr(2,6)
+  };
+}
+
+function weightedCountry() {
+  const entries = Object.entries(state.countryCounts);
+  const total = entries.reduce((s,[,v]) => s+v, 0);
+  let rand = Math.random() * total, cum = 0;
+  for (const [k,v] of entries) { cum += v; if (rand <= cum) return k; }
+  return 'US';
+}
+
+function scoreLog(log) {
+  let score = 0;
+  const factors = [];
+  const fails = state.ipFailedLogins.get(log.ip) || 0;
+  const reqs = state.ipRequestTracker.get(log.ip) || 1;
+
+  if (reqs > 40) { score += 0.35; factors.push('high_rate'); }
+  else if (reqs > 15) { score += 0.15; factors.push('elevated_rate'); }
+
+  if (log.status === 401) {
+    if (fails > 5) { score += 0.35; factors.push('brute_force'); }
+    else { score += 0.1; factors.push('failed_auth'); }
+  }
+  if (/('|--|union\s|select\s|exec\s)/i.test(log.endpoint)) { score += 0.5; factors.push('sql_injection'); }
+  if (/(sqlmap|nikto|masscan|nmap|dirbuster)/i.test(log.ua||'')) { score += 0.45; factors.push('scanner_ua'); }
+  if (/(\/.env|\/etc\/passwd|\/wp-admin|\/phpmyadmin)/i.test(log.endpoint)) { score += 0.3; factors.push('sensitive_endpoint'); }
+  if (log.status === 429) { score += 0.25; factors.push('rate_limited'); }
+  if (log.type === 'brute_force') score = Math.max(score, 0.65);
+  if (log.type === 'scan') score = Math.max(score, 0.6);
+  if (log.type === 'sql_injection') score = Math.max(score, 0.88);
+  if (log.type === 'ddos') score = Math.max(score, 0.75);
+
+  score = Math.min(1, score);
+  const riskLevel = score >= 0.85 ? 'critical' : score >= 0.65 ? 'high' : score >= 0.4 ? 'medium' : score >= 0.2 ? 'low' : 'safe';
+  const threatType = getThreatType(factors, log.type);
+
+  return { riskScore: parseFloat(score.toFixed(3)), riskLevel, threatType, factors };
+}
+
+function getThreatType(factors, type) {
+  if (type === 'sql_injection' || factors.includes('sql_injection')) return 'SQL Injection';
+  if (type === 'brute_force' || factors.includes('brute_force')) return 'Brute Force';
+  if (type === 'ddos') return 'DDoS Flood';
+  if (type === 'scan' || factors.includes('scanner_ua')) return 'Port/Dir Scan';
+  if (factors.includes('sensitive_endpoint')) return 'Recon Probe';
+  if (factors.includes('high_rate')) return 'Rate Abuse';
+  return null;
+}
+
+// ─────────────────────────────────────────────────────────────
+// CHART SETUP
+// ─────────────────────────────────────────────────────────────
+
+const chartCtx = document.getElementById('traffic-chart').getContext('2d');
+const trafficChart = new Chart(chartCtx, {
+  type: 'line',
+  data: {
+    labels: Array(30).fill(''),
+    datasets: [
+      { label: 'Safe', data: Array(30).fill(0), borderColor: '#00ff88', backgroundColor: 'rgba(0,255,136,0.08)', tension: 0.4, fill: true, pointRadius: 0, borderWidth: 1.5 },
+      { label: 'Threats', data: Array(30).fill(0), borderColor: '#ff2d55', backgroundColor: 'rgba(255,45,85,0.1)', tension: 0.4, fill: true, pointRadius: 0, borderWidth: 1.5 }
+    ]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false, animation: { duration: 200 },
+    interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { labels: { color: '#6b8fa8', font: { size: 11, family: "'Rajdhani', sans-serif" }, boxWidth: 10 } } },
+    scales: {
+      x: { grid: { color: 'rgba(255,255,255,0.04)' }, ticks: { display: false } },
+      y: { grid: { color: 'rgba(255,255,255,0.04)' }, ticks: { color: '#6b8fa8', font: { size: 10 }, maxTicksLimit: 5 }, min: 0 }
+    }
+  }
+});
+
+let trafficSafe = Array(30).fill(0), trafficThreats = Array(30).fill(0);
+let bucketSafe = 0, bucketThreats = 0;
+let bucketTimer = setInterval(() => {
+  trafficSafe.shift(); trafficSafe.push(bucketSafe);
+  trafficThreats.shift(); trafficThreats.push(bucketThreats);
+  trafficChart.data.datasets[0].data = [...trafficSafe];
+  trafficChart.data.datasets[1].data = [...trafficThreats];
+  trafficChart.update('none');
+  bucketSafe = 0; bucketThreats = 0;
+}, 2000);
+
+// ─────────────────────────────────────────────────────────────
+// RENDER FUNCTIONS
+// ─────────────────────────────────────────────────────────────
+
+function statusClass(s) {
+  if (s >= 200 && s < 300) return 'status-2xx';
+  if (s >= 300 && s < 400) return 'status-3xx';
+  if (s >= 400 && s < 500) return 'status-4xx';
+  return 'status-5xx';
+}
+
+function formatTS(ts) {
+  return new Date(ts).toTimeString().substr(0,8);
+}
+
+function renderLogEntry(log) {
+  const isBlocked = state.blockedIPs.has(log.ip);
+  const div = document.createElement('div');
+  div.className = `log-entry${isBlocked ? ' blocked' : ''}`;
+  div.innerHTML = `
+    <span class="log-ts">${formatTS(log.timestamp)}</span>
+    <span class="log-ip${isBlocked ? ' blocked-ip' : ''}">${log.ip}</span>
+    <span class="log-method ${log.method}">${log.method}</span>
+    <span class="log-status ${statusClass(log.status)}">${log.status}</span>
+    <span class="log-endpoint" title="${log.endpoint}">${log.endpoint.substr(0,36)}${log.endpoint.length>36?'…':''}</span>
+    <span class="risk-badge risk-${log.riskLevel}">${log.riskLevel.toUpperCase()}${log.riskScore > 0 ? ' '+log.riskScore.toFixed(2) : ''}</span>
+  `;
+  return div;
+}
+
+function shouldShowLog(log) {
+  if (state.filter === 'all') return true;
+  if (state.filter === 'critical') return log.riskLevel === 'critical';
+  if (state.filter === 'high') return log.riskLevel === 'high' || log.riskLevel === 'critical';
+  if (state.filter === 'attack') return log.riskLevel !== 'safe' && log.riskLevel !== 'low';
+  return true;
+}
+
+function renderLogs() {
+  const feed = document.getElementById('log-feed');
+  feed.innerHTML = '';
+  const visible = state.logs.filter(shouldShowLog).slice(0, 120);
+  visible.forEach(log => feed.appendChild(renderLogEntry(log)));
+  document.getElementById('log-count').textContent = `${state.logs.length} entries`;
+}
+
+function appendLogEntry(log) {
+  if (!shouldShowLog(log)) return;
+  const feed = document.getElementById('log-feed');
+  const el = renderLogEntry(log);
+  feed.insertBefore(el, feed.firstChild);
+  // Keep DOM lean
+  while (feed.children.length > 120) feed.removeChild(feed.lastChild);
+  document.getElementById('log-count').textContent = `${state.logs.length} entries`;
+}
+
+function renderBlockedIPs() {
+  const list = document.getElementById('blocked-list');
+  const blocked = Array.from(state.blockedIPs.values()).reverse();
+  document.getElementById('blocked-count').textContent = `${blocked.length} blocked`;
+  document.getElementById('stat-blocked').textContent = blocked.length;
+
+  if (blocked.length === 0) {
+    list.innerHTML = '<div class="empty-state">No blocked IPs</div>';
+    return;
+  }
+
+  list.innerHTML = '';
+  blocked.slice(0, 20).forEach(entry => {
+    const div = document.createElement('div');
+    div.className = 'blocked-entry';
+    div.innerHTML = `
+      <span class="blocked-ip-addr">${entry.ip}</span>
+      <span class="blocked-reason">${entry.reason || 'Auto-blocked'}</span>
+      <button class="unblock-btn" onclick="unblockIP('${entry.ip}')">UNBLOCK</button>
+    `;
+    list.appendChild(div);
+  });
+}
+
+function updateStats() {
+  document.getElementById('stat-total').textContent = state.stats.total.toLocaleString();
+  document.getElementById('stat-safe').textContent = state.stats.safe.toLocaleString();
+  document.getElementById('stat-threats').textContent = state.stats.threats.toLocaleString();
+
+  const avgRisk = state.riskScores.length > 0
+    ? (state.riskScores.slice(-100).reduce((a,b) => a+b, 0) / Math.min(100, state.riskScores.length))
+    : 0;
+  document.getElementById('stat-avgrisk').textContent = avgRisk.toFixed(2);
+
+  // RPM
+  const recent = state.logs.filter(l => Date.now() - new Date(l.timestamp).getTime() < 60000).length;
+  document.getElementById('stat-rpm').textContent = recent;
+
+  updateGauge(avgRisk);
+  updateThreatLevel(avgRisk);
+  updateAttackBreakdown();
+  updateCountryBreakdown();
+}
+
+function updateGauge(avgRisk) {
+  const pct = Math.round(avgRisk * 100);
+  document.getElementById('gauge-pct').textContent = pct + '%';
+  // Needle: -90 (leftmost) to +90 (rightmost) = 0 to 100%
+  const angle = (avgRisk * 180) - 90;
+  document.getElementById('gauge-needle').setAttribute('transform', `rotate(${angle} 90 90)`);
+
+  const label = document.getElementById('gauge-level-label');
+  const level = avgRisk >= 0.65 ? 'critical' : avgRisk >= 0.4 ? 'high' : avgRisk >= 0.2 ? 'medium' : 'safe';
+  const labels = { safe: 'SAFE', medium: 'ELEVATED', high: 'HIGH', critical: 'CRITICAL' };
+  label.textContent = labels[level];
+  label.className = `gauge-label level-${level === 'medium' ? 'medium' : level}`;
+}
+
+function updateThreatLevel(avgRisk) {
+  const el = document.getElementById('global-threat-level');
+  const txt = document.getElementById('threat-level-text');
+  const level = avgRisk >= 0.65 ? 'critical' : avgRisk >= 0.4 ? 'high' : avgRisk >= 0.2 ? 'medium' : 'safe';
+  const labels = { safe: 'SAFE', medium: 'ELEVATED', high: 'HIGH ALERT', critical: 'CRITICAL' };
+  el.className = `threat-badge level-${level}`;
+  txt.textContent = `THREAT LEVEL: ${labels[level]}`;
+}
+
+function updateAttackBreakdown() {
+  const colors = { 'Brute Force':'#ffb700','SQL Injection':'#ff2d55','DDoS Flood':'#a855f7','Port/Dir Scan':'#ff6b35','Recon Probe':'#4fc3f7','Rate Abuse':'#00ff88' };
+  const total = Object.values(state.attackCounts).reduce((a,b) => a+b, 0);
+  const list = document.getElementById('attack-breakdown-list');
+  if (total === 0) { list.innerHTML = '<div class="empty-state">Monitoring...</div>'; return; }
+  const sorted = Object.entries(state.attackCounts).sort((a,b) => b[1]-a[1]);
+  list.innerHTML = sorted.map(([name, count]) => `
+    <div class="attack-row">
+      <div class="attack-dot" style="background:${colors[name]||'#888'}"></div>
+      <span class="attack-name">${name}</span>
+      <span class="attack-count">${count}</span>
+      <span class="attack-pct">${Math.round(count/total*100)}%</span>
+    </div>
+  `).join('');
+}
+
+function updateCountryBreakdown() {
+  const data = Object.entries(state.countryCounts).sort((a,b) => b[1]-a[1]).slice(0,8);
+  const max = data[0]?.[1] || 1;
+  const el = document.getElementById('country-breakdown');
+  el.innerHTML = data.map(([code, count]) => `
+    <div class="country-row">
+      <span class="country-flag">${COUNTRY_FLAGS[code]||'🌐'}</span>
+      <span class="country-code">${code}</span>
+      <div class="country-bar-wrap">
+        <div class="country-bar" style="width:${Math.round(count/max*100)}%"></div>
+      </div>
+      <span class="country-count">${count}</span>
+    </div>
+  `).join('');
+}
+
+// ─────────────────────────────────────────────────────────────
+// ALERT SYSTEM
+// ─────────────────────────────────────────────────────────────
+
+function showAlert(msg, severity = 'critical') {
+  const container = document.getElementById('alert-container');
+  const el = document.createElement('div');
+  const cls = severity === 'critical' ? '' : severity === 'warning' ? ' warning' : ' info';
+  el.className = `alert-item${cls}`;
+  el.innerHTML = `<div>${msg}</div><div class="alert-time">${new Date().toTimeString().substr(0,8)}</div>`;
+  el.onclick = () => el.remove();
+  container.insertBefore(el, container.firstChild);
+  // Remove after 6 seconds
+  setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 500); }, 6000);
+  // Max 5 alerts
+  while (container.children.length > 5) container.removeChild(container.lastChild);
+}
+
+// ─────────────────────────────────────────────────────────────
+// STREAM ENGINE
+// ─────────────────────────────────────────────────────────────
+
+function processLog(raw) {
+  const analysis = scoreLog(raw);
+  const log = { ...raw, ...analysis };
+
+  state.logs.unshift(log);
+  if (state.logs.length > 500) state.logs.pop();
+  state.riskScores.push(log.riskScore);
+  if (state.riskScores.length > 200) state.riskScores.shift();
+
+  state.stats.total++;
+  if (log.riskLevel === 'safe' || log.riskLevel === 'low') { state.stats.safe++; bucketSafe++; }
+  else { state.stats.threats++; bucketThreats++; }
+
+  // Update country counts
+  if (log.country && log.riskLevel !== 'safe') {
+    state.countryCounts[log.country] = (state.countryCounts[log.country] || 0) + 1;
+  }
+
+  // Track attack types
+  if (log.threatType) {
+    state.attackCounts[log.threatType] = (state.attackCounts[log.threatType] || 0) + 1;
+  }
+
+  // Auto-block critical
+  if (log.riskScore >= 0.85 && !state.blockedIPs.has(log.ip)) {
+    state.blockedIPs.set(log.ip, {
+      ip: log.ip, reason: log.threatType || 'Auto-blocked: Critical risk',
+      blockedAt: new Date().toISOString(), riskScore: log.riskScore
+    });
+    state.stats.blocked++;
+    showAlert(`🚫 Auto-blocked: ${log.ip} — ${log.threatType || 'Critical'}`, 'critical');
+    renderBlockedIPs();
+  }
+
+  // Show alerts for high risk
+  if (log.riskScore >= 0.7 && log.riskScore < 0.85 && Math.random() < 0.3) {
+    showAlert(`⚠️  High risk from ${log.ip} — ${log.threatType}`, 'warning');
+  }
+
+  appendLogEntry(log);
+  updateStats();
+}
+
+function startStream() {
+  if (state.streamInterval) clearInterval(state.streamInterval);
+  state.streamInterval = setInterval(() => {
+    if (state.streaming) processLog(generateLog());
+  }, state.streamDelay);
+}
+
+// ─────────────────────────────────────────────────────────────
+// UI CONTROLS
+// ─────────────────────────────────────────────────────────────
+
+function toggleStream() {
+  state.streaming = !state.streaming;
+  const btn = document.getElementById('btn-pause');
+  btn.textContent = state.streaming ? '⏸ PAUSE' : '▶ RESUME';
+  btn.className = state.streaming ? 'ctrl-btn active' : 'ctrl-btn';
+}
+
+function clearLogs() {
+  state.logs = [];
+  state.riskScores = [];
+  document.getElementById('log-feed').innerHTML = '';
+  document.getElementById('log-count').textContent = '0 entries';
+  document.getElementById('attack-breakdown-list').innerHTML = '<div class="empty-state">Monitoring...</div>';
+}
+
+function changeSpeed(val) {
+  state.streamDelay = parseInt(val);
+  startStream();
+}
+
+function setFilter(filter, btn) {
+  state.filter = filter;
+  document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderLogs();
+}
+
+function manualBlock() {
+  const input = document.getElementById('block-ip-input');
+  const ip = input.value.trim();
+  if (!ip) return;
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+    showAlert('Invalid IP address format', 'info'); return;
+  }
+  if (state.blockedIPs.has(ip)) {
+    showAlert(`${ip} is already blocked`, 'info'); return;
+  }
+  state.blockedIPs.set(ip, { ip, reason: 'Manual block', blockedAt: new Date().toISOString(), riskScore: 1.0 });
+  state.stats.blocked++;
+  showAlert(`🔒 Manually blocked: ${ip}`, 'info');
+  renderBlockedIPs();
+  input.value = '';
+}
+
+function unblockIP(ip) {
+  state.blockedIPs.delete(ip);
+  if (state.stats.blocked > 0) state.stats.blocked--;
+  showAlert(`✅ Unblocked: ${ip}`, 'info');
+  renderBlockedIPs();
+}
+
+// ─────────────────────────────────────────────────────────────
+// UPTIME COUNTER
+// ─────────────────────────────────────────────────────────────
+
+setInterval(() => {
+  const elapsed = Math.floor((Date.now() - state.startTime) / 1000);
+  const h = String(Math.floor(elapsed / 3600)).padStart(2,'0');
+  const m = String(Math.floor((elapsed % 3600) / 60)).padStart(2,'0');
+  const s = String(elapsed % 60).padStart(2,'0');
+  document.getElementById('uptime-display').textContent = `UPTIME: ${h}:${m}:${s}`;
+}, 1000);
+
+// ─────────────────────────────────────────────────────────────
+// BOOTSTRAP — seed some initial data
+// ─────────────────────────────────────────────────────────────
+
+for (let i = 0; i < 30; i++) processLog(generateLog());
+renderBlockedIPs();
+updateCountryBreakdown();
+startStream();
+</script>
+</body>
+</html>
